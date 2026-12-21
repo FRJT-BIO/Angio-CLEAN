@@ -4,7 +4,6 @@ import ij.ImageStack;
 import ij.Prefs;
 import ij.WindowManager;
 import ij.gui.GenericDialog;
-import ij.measure.ResultsTable;
 import ij.plugin.ImageCalculator;
 import ij.plugin.PlugIn;
 import ij.plugin.ContrastEnhancer;
@@ -32,43 +31,32 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Angio-CLEAN  —  Batch background-flattening for angiography / vascular images.
+ * Angio-CLEAN - removes the halo artefact from in vitro angiogenesis assay
+ * images by subtracting an estimated background (ImageJ/Fiji plug-in).
  *
- * <p>Java plugin for ImageJ/Fiji. It removes uneven background illumination by
- * subtracting an estimated background from each image, enhancing thin vascular
- * structures. It is the successor of the original {@code Angio-CLEAN.ijm} macro;
- * with the <em>default</em> settings the numerical result is identical to that
- * macro (8-bit → Gaussian blur σ=30 → subtract in 32-bit → RGB).</p>
+ * <p>This plug-in and the companion macro {@code macro/Angio-CLEAN.ijm} open the
+ * same dialog, implement the same pipeline and give pixel-identical results.</p>
  *
  * <h2>Algorithm</h2>
  * For each image (or each slice of a stack):
  * <ol>
  *   <li>(optional) convert to 8-bit;</li>
- *   <li>estimate the background with one of: <b>Gaussian blur</b> (default),
- *       <b>rolling ball</b>, or <b>median</b> filter;</li>
- *   <li>compute {@code result = image − background} as 32-bit float;</li>
- *   <li>(optional) invert, convert to the requested output type, and apply an
+ *   <li>estimate the background with a Gaussian blur (default), rolling ball or
+ *       median filter;</li>
+ *   <li>compute {@code result = image - background} as 32-bit float;</li>
+ *   <li>(optional) invert, convert to the requested output type and apply an
  *       optional contrast stretch;</li>
  *   <li>save in the chosen format.</li>
  * </ol>
+ * With the default settings (Gaussian blur, sigma 30, 8-bit, RGB output) this is
+ * the validated Angio-CLEAN pipeline.
  *
- * <h2>Features for reproducible science</h2>
- * <ul>
- *   <li>Macro-recordable / scriptable (works headless).</li>
- *   <li>Every output image embeds the exact parameters used (TIFF metadata).</li>
- *   <li>A machine-readable <b>CSV report</b> and a human-readable <b>run log</b>
- *       record version, environment, parameters and per-file statistics.</li>
- *   <li>Multi-threaded batch processing; results are independent of thread count.</li>
- *   <li>Per-file error isolation: one bad file never aborts the batch.</li>
- *   <li>Optional preview of the first image before committing to the batch.</li>
- * </ul>
- *
- * @author  Angio-CLEAN contributors
- * @version 3.0
+ * <p>License: GNU General Public License v3.0 or later.
+ * (c) 2024-2026 Francisco Rafael Jimenez-Trinidad and contributors.</p>
  */
 public class Angio_CLEAN implements PlugIn {
 
-    public static final String VERSION = "3.0";
+    public static final String NAME = "Angio-CLEAN";
 
     /* ----------------------------- choices ---------------------------- */
     static final String M_GAUSSIAN = "Gaussian blur";
@@ -76,7 +64,7 @@ public class Angio_CLEAN implements PlugIn {
     static final String M_MEDIAN   = "Median";
     static final String[] METHODS  = {M_GAUSSIAN, M_ROLLING, M_MEDIAN};
 
-    static final String R_RGB  = "RGB (like original macro)";
+    static final String R_RGB  = "RGB";
     static final String R_32   = "32-bit (raw subtract)";
     static final String R_8    = "8-bit";
     static final String R_SAME = "Same as input";
@@ -89,29 +77,29 @@ public class Angio_CLEAN implements PlugIn {
     };
 
     /* --------------------------- parameters --------------------------- */
-    /** Immutable-ish container for all processing settings. */
+    /** All processing settings. The defaults are the validated pipeline. */
     public static class Params {
-        public String inputDir   = "";
-        public String outputDir  = "";
-        public String method     = M_GAUSSIAN;
-        public double radius      = 30.0;   // sigma (Gaussian) or radius (others)
+        public String inputDir    = "";
+        public String outputDir   = "";
+        public String method      = M_GAUSSIAN;
+        public double radius      = 30.0;   // sigma (Gaussian) or radius (others), pixels
         public boolean to8bit     = true;
         public boolean invert     = false;
         public String resultType  = R_RGB;
         public double saturated   = 0.0;    // % saturated pixels for contrast (0 = off)
         public String format      = "TIFF";
         public String suffix      = "_processed";
-        public boolean stripExt   = true;
         public boolean recursive  = false;
         public boolean skipExist  = false;
-        public boolean doStacks   = true;
-        public int threads        = Math.max(1, Runtime.getRuntime().availableProcessors());
         public boolean csvReport  = true;
         public boolean runLog     = true;
         public boolean embedMeta  = true;
+        public boolean preview    = false;
+        /** Parallel workers for batch mode (not in the dialog). Results do not depend on it. */
+        public int threads        = Math.max(1, Runtime.getRuntime().availableProcessors());
     }
 
-    /* ------------------------- preference keys ------------------------ */
+    /* Preference keys, shared with the macro so both remember the same settings. */
     private static final String PFX = "angioclean.";
 
     /* =================================================================== */
@@ -130,57 +118,61 @@ public class Angio_CLEAN implements PlugIn {
             // Interactive single-image mode: process the active image.
             ImagePlus imp = WindowManager.getCurrentImage();
             if (imp == null) {
-                IJ.error("Angio-CLEAN",
-                        "No input folder given and no image is open.\n"
-                      + "Open an image, or choose an input folder for batch mode.");
+                IJ.error(NAME, "No input folder given and no image is open.\n"
+                             + "Open an image, or choose an input folder for batch mode.");
                 return;
             }
+            if (!validRadius(p)) return;
             ImagePlus result = processImage(imp.duplicate(), p);
             result.setTitle(stripExtension(imp.getTitle()) + p.suffix);
             if (p.embedMeta) result.setProperty("Info", provenance(p, imp.getTitle()));
             result.show();
-            IJ.showStatus("Angio-CLEAN: processed active image.");
+            IJ.showStatus(NAME + ": processed active image.");
             return;
         }
 
         // Batch mode.
         File inDir = new File(p.inputDir);
         if (!inDir.isDirectory()) {
-            IJ.error("Angio-CLEAN", "Input folder does not exist:\n" + p.inputDir);
+            IJ.error(NAME, "Input folder does not exist:\n" + p.inputDir);
             return;
         }
         if (p.outputDir == null || p.outputDir.trim().isEmpty()) {
-            IJ.error("Angio-CLEAN", "Please choose an output folder for batch mode.");
+            IJ.error(NAME, "Please choose an output folder for batch mode.");
             return;
         }
         File outDir = new File(p.outputDir);
         if (!outDir.isDirectory() && !outDir.mkdirs()) {
-            IJ.error("Angio-CLEAN", "Could not create output folder:\n" + p.outputDir);
+            IJ.error(NAME, "Could not create output folder:\n" + p.outputDir);
             return;
         }
-        if (p.radius <= 0 || Double.isNaN(p.radius)) {
-            IJ.error("Angio-CLEAN", "Radius/sigma must be a positive number.");
-            return;
-        }
+        if (!validRadius(p)) return;
 
         List<File> files = collectSorted(inDir, p.recursive);
         if (files.isEmpty()) {
-            IJ.error("Angio-CLEAN", "No image files found in:\n" + p.inputDir);
+            IJ.error(NAME, "No image files found in:\n" + p.inputDir);
             return;
         }
 
-        // Optional preview of the first image before the whole batch.
-        if (showPreviewIfRequested(files.get(0), p) == false) {
-            IJ.showStatus("Angio-CLEAN: cancelled at preview.");
+        if (!showPreviewIfRequested(files.get(0), p)) {
+            IJ.showStatus(NAME + ": cancelled at preview.");
             return;
         }
 
         runBatch(files, inDir, outDir, p);
     }
 
+    private static boolean validRadius(Params p) {
+        if (p.radius <= 0 || Double.isNaN(p.radius)) {
+            IJ.error(NAME, "Radius or sigma must be a positive number.");
+            return false;
+        }
+        return true;
+    }
+
     /**
-     * Public scripting/testing entry point: process every image in a folder.
-     * Equivalent to running the plugin in batch mode with the given parameters.
+     * Public scripting/testing entry point: process every image in a folder,
+     * exactly as the plug-in does in batch mode (no dialog, no preview).
      */
     public void processFolder(File inDir, File outDir, Params p) {
         if (!outDir.isDirectory()) outDir.mkdirs();
@@ -200,80 +192,62 @@ public class Angio_CLEAN implements PlugIn {
     }
 
     /* =================================================================== */
-    /*  Dialog                                                             */
+    /*  Dialog (identical to the one in macro/Angio-CLEAN.ijm)             */
     /* =================================================================== */
 
     boolean showDialog(Params p) {
-        GenericDialog gd = new GenericDialog("Angio-CLEAN  v" + VERSION);
-
-        gd.addMessage("Folders  (leave 'Input' empty to process the active image)");
-        gd.addDirectoryField("Input directory", p.inputDir, 38);
-        gd.addDirectoryField("Output directory", p.outputDir, 38);
-
-        gd.addMessage("Background estimation");
-        gd.addChoice("Background method", METHODS, p.method);
-        gd.addNumericField("Radius or sigma", p.radius, 1);
-        gd.addCheckbox("Convert to 8-bit first (macro default)", p.to8bit);
-
-        gd.addMessage("Output");
-        gd.addChoice("Result type", RESULT_TYPES, p.resultType);
-        gd.addCheckbox("Invert result", p.invert);
-        gd.addNumericField("Saturated pixels (%) for contrast (0 = off)", p.saturated, 2);
-        gd.addChoice("File format", FORMATS, p.format);
-        gd.addStringField("Filename suffix", p.suffix, 14);
-        gd.addCheckbox("Strip original extension", p.stripExt);
-
-        gd.addMessage("Batch options");
+        GenericDialog gd = new GenericDialog(NAME);
+        gd.addMessage("Leave the input directory empty to process the active image.");
+        gd.addDirectoryField("Input directory:", p.inputDir, 32);
+        gd.addDirectoryField("Output directory:", p.outputDir, 32);
+        gd.addChoice("Background method:", METHODS, p.method);
+        gd.addToSameRow(); gd.addChoice("Result type:", RESULT_TYPES, p.resultType);
+        gd.addNumericField("Radius or sigma (pixels):", p.radius, 1);
+        gd.addToSameRow(); gd.addNumericField("Saturated pixels % (0=off):", p.saturated, 2);
+        gd.addChoice("File format:", FORMATS, p.format);
+        gd.addToSameRow(); gd.addStringField("Filename suffix:", p.suffix, 12);
+        gd.addCheckbox("Convert to 8-bit first", p.to8bit);
+        gd.addToSameRow(); gd.addCheckbox("Invert result", p.invert);
         gd.addCheckbox("Recursive subfolders", p.recursive);
-        gd.addCheckbox("Skip existing outputs", p.skipExist);
-        gd.addCheckbox("Process stacks slice-by-slice", p.doStacks);
-        gd.addNumericField("Threads", p.threads, 0);
-
-        gd.addMessage("Reproducibility");
+        gd.addToSameRow(); gd.addCheckbox("Skip existing outputs", p.skipExist);
         gd.addCheckbox("Write CSV report", p.csvReport);
-        gd.addCheckbox("Write run log", p.runLog);
+        gd.addToSameRow(); gd.addCheckbox("Write run log", p.runLog);
         gd.addCheckbox("Embed parameters in image metadata", p.embedMeta);
-        gd.addCheckbox("Preview first image before batch", false);
-
+        gd.addToSameRow(); gd.addCheckbox("Preview first image before batch", p.preview);
         gd.addHelp("https://github.com/FRJT-BIO/ANGIO-CLEAN");
         gd.showDialog();
         if (gd.wasCanceled()) return false;
 
-        p.inputDir   = gd.getNextString();
-        p.outputDir  = gd.getNextString();
-        p.method     = gd.getNextChoice();
-        p.radius     = gd.getNextNumber();
-        p.to8bit     = gd.getNextBoolean();
-        p.resultType = gd.getNextChoice();
-        p.invert     = gd.getNextBoolean();
-        p.saturated  = gd.getNextNumber();
-        p.format     = gd.getNextChoice();
+        p.inputDir   = gd.getNextString().trim();
+        p.outputDir  = gd.getNextString().trim();
         p.suffix     = gd.getNextString();
-        p.stripExt   = gd.getNextBoolean();
+        p.method     = gd.getNextChoice();
+        p.resultType = gd.getNextChoice();
+        p.format     = gd.getNextChoice();
+        p.radius     = gd.getNextNumber();
+        p.saturated  = gd.getNextNumber();
+        p.to8bit     = gd.getNextBoolean();
+        p.invert     = gd.getNextBoolean();
         p.recursive  = gd.getNextBoolean();
         p.skipExist  = gd.getNextBoolean();
-        p.doStacks   = gd.getNextBoolean();
-        p.threads    = Math.max(1, (int) Math.round(gd.getNextNumber()));
         p.csvReport  = gd.getNextBoolean();
         p.runLog     = gd.getNextBoolean();
         p.embedMeta  = gd.getNextBoolean();
-        this.previewRequested = gd.getNextBoolean();
+        p.preview    = gd.getNextBoolean();
         return true;
     }
 
-    private boolean previewRequested = false;
-
     private boolean showPreviewIfRequested(File first, Params p) {
-        if (!previewRequested || IJ.getInstance() == null) return true;
+        if (!p.preview || IJ.getInstance() == null) return true;
         ImagePlus imp = IJ.openImage(first.getAbsolutePath());
         if (imp == null) return true;
         ImagePlus prev = processImage(imp, p);
         prev.setTitle("PREVIEW: " + first.getName());
         prev.show();
-        GenericDialog gd = new GenericDialog("Angio-CLEAN preview");
-        gd.addMessage("Preview of the first image is shown.\n"
-                + "Proceed to process all images?");
+        GenericDialog gd = new GenericDialog(NAME + " preview");
+        gd.addMessage("Preview of the first image is shown.\nProceed to process all images?");
         gd.enableYesNoCancel("Process all", "Cancel");
+        gd.hideCancelButton();
         gd.showDialog();
         prev.changes = false;
         prev.close();
@@ -294,7 +268,6 @@ public class Angio_CLEAN implements PlugIn {
         final AtomicInteger skipN = new AtomicInteger(0);
         final AtomicInteger failN = new AtomicInteger(0);
 
-        // Thread-safe collectors for the report (sorted before writing).
         final List<String[]> rows =
                 Collections.synchronizedList(new ArrayList<String[]>());
         final List<String> logLines =
@@ -306,7 +279,7 @@ public class Angio_CLEAN implements PlugIn {
         final boolean batchModeWas = ij.macro.Interpreter.batchMode;
         ij.macro.Interpreter.batchMode = true;
 
-        IJ.log("==== Angio-CLEAN v" + VERSION + " ====");
+        IJ.log("==== " + NAME + " ====");
         IJ.log(provenance(p, "(batch of " + total + " files)").replace("\n", "  |  "));
 
         Runnable[] tasks = new Runnable[total];
@@ -323,7 +296,7 @@ public class Angio_CLEAN implements PlugIn {
                             targetDir.mkdirs();
                         }
                     }
-                    String base = p.stripExt ? stripExtension(f.getName()) : f.getName();
+                    String base = stripExtension(f.getName());
                     File outFile = new File(targetDir, base + p.suffix + ext);
 
                     if (p.skipExist && outFile.exists()) {
@@ -388,13 +361,12 @@ public class Angio_CLEAN implements PlugIn {
 
         double secs = (System.currentTimeMillis() - start) / 1000.0;
         String summary = String.format(Locale.US,
-                "Done. %d processed, %d skipped, %d failed  (%.1f s, %d thread(s))",
-                okN.get(), skipN.get(), failN.get(), secs, p.threads);
+                "Done. %d processed, %d skipped, %d failed (%.1f s)",
+                okN.get(), skipN.get(), failN.get(), secs);
         IJ.log("---------------------------");
         IJ.log(summary);
-        IJ.showStatus("Angio-CLEAN: " + summary);
+        IJ.showStatus(NAME + ": " + summary);
 
-        // Sort rows by filename for a deterministic report.
         Collections.sort(rows, new Comparator<String[]>() {
             public int compare(String[] a, String[] b) { return a[0].compareTo(b[0]); }
         });
@@ -418,14 +390,14 @@ public class Angio_CLEAN implements PlugIn {
     /* =================================================================== */
 
     /**
-     * Full-featured processing of one image (handles stacks).
+     * Processes one image; stacks are processed slice by slice.
      * @param imp  source image (consumed)
      * @param p    parameters
      * @return processed image (new)
      */
     public static ImagePlus processImage(ImagePlus imp, Params p) {
         int n = imp.getStackSize();
-        if (n > 1 && p.doStacks) {
+        if (n > 1) {
             ImageStack out = null;
             for (int s = 1; s <= n; s++) {
                 ImagePlus slice = new ImagePlus("s", imp.getStack().getProcessor(s).duplicate());
@@ -435,12 +407,15 @@ public class Angio_CLEAN implements PlugIn {
             }
             ImagePlus result = new ImagePlus(imp.getTitle(), out);
             result.setCalibration(imp.getCalibration());
+            if (p.saturated > 0) new ContrastEnhancer().stretchHistogram(result, p.saturated);
             return result;
         }
-        return processSingle(imp, p);
+        ImagePlus result = processSingle(imp, p);
+        if (p.saturated > 0) new ContrastEnhancer().stretchHistogram(result, p.saturated);
+        return result;
     }
 
-    /** Backward-compatible simple API (used by tests and old scripts). */
+    /** Simple API kept for scripts: Gaussian background with the given sigma. */
     public static ImagePlus processImage(ImagePlus imp, double sigma, String mode) {
         Params p = new Params();
         p.method = M_GAUSSIAN;
@@ -452,35 +427,41 @@ public class Angio_CLEAN implements PlugIn {
         return processSingle(imp, p);
     }
 
-    /** Single 2-D image core. With defaults this equals the original macro. */
+    /** Single 2-D image core (no contrast stretch). */
     private static ImagePlus processSingle(ImagePlus imp, Params p) {
         // 1) optional 8-bit
-        if (p.to8bit && imp.getType() != ImagePlus.GRAY8 && imp.getType() != ImagePlus.COLOR_RGB)
+        if (p.to8bit && imp.getBitDepth() != 8)
             new ImageConverter(imp).convertToGray8();
-        else if (p.to8bit && imp.getType() == ImagePlus.COLOR_RGB)
-            new ImageConverter(imp).convertToGray8();
+        int inputType = imp.getType();
 
         // 2) estimate background on a copy
         ImagePlus bg = imp.duplicate();
         ImageProcessor bgp = bg.getProcessor();
         if (M_GAUSSIAN.equals(p.method)) {
-            new GaussianBlur().blurGaussian(bgp, p.radius, p.radius, 0.002);
+            // same accuracy as Process > Filters > Gaussian Blur
+            double acc = (bgp instanceof ij.process.ByteProcessor
+                       || bgp instanceof ij.process.ColorProcessor) ? 0.002 : 0.0002;
+            new GaussianBlur().blurGaussian(bgp, p.radius, p.radius, acc);
         } else if (M_ROLLING.equals(p.method)) {
             new BackgroundSubtracter().rollingBallBackground(
                     bgp, p.radius, /*createBackground*/ true,
                     /*lightBackground*/ false, /*useParaboloid*/ false,
-                    /*doPresmooth*/ true, /*correctCorners*/ false);
+                    /*doPresmooth*/ true, /*correctCorners*/ true);
         } else { // median
             new RankFilters().rank(bgp, p.radius, RankFilters.MEDIAN);
         }
 
-        // 3) subtract: image - background  (32-bit float)
-        ImagePlus result = new ImageCalculator()
-                .run("Subtract create 32-bit", imp, bg);
+        // 3) subtract: image - background (32-bit float)
+        ImagePlus result = new ImageCalculator().run("Subtract create 32-bit", imp, bg);
         bg.close();
 
-        // 4) optional invert
-        if (p.invert) result.getProcessor().invert();
+        // 4) optional invert (same operation as Edit > Invert on a 32-bit image)
+        if (p.invert) {
+            ImageProcessor ip = result.getProcessor();
+            ip.resetMinAndMax();
+            ip.invert();
+            ip.resetMinAndMax();
+        }
 
         // 5) output type
         if (R_RGB.equals(p.resultType)) {
@@ -488,11 +469,8 @@ public class Angio_CLEAN implements PlugIn {
         } else if (R_8.equals(p.resultType)) {
             new ImageConverter(result).convertToGray8();
         } else if (R_SAME.equals(p.resultType)) {
-            convertToType(result, imp.getType());
+            convertToType(result, inputType);
         } // R_32 -> leave float
-
-        // 6) optional contrast stretch
-        if (p.saturated > 0) new ContrastEnhancer().stretchHistogram(result, p.saturated);
 
         result.setTitle("Result");
         return result;
@@ -501,9 +479,9 @@ public class Angio_CLEAN implements PlugIn {
     private static void convertToType(ImagePlus imp, int targetType) {
         ImageConverter ic = new ImageConverter(imp);
         switch (targetType) {
-            case ImagePlus.GRAY8:    ic.convertToGray8();  break;
-            case ImagePlus.GRAY16:   ic.convertToGray16(); break;
-            case ImagePlus.COLOR_RGB:ic.convertToRGB();    break;
+            case ImagePlus.GRAY8:     ic.convertToGray8();  break;
+            case ImagePlus.GRAY16:    ic.convertToGray16(); break;
+            case ImagePlus.COLOR_RGB: ic.convertToRGB();    break;
             default: /* GRAY32 stays */ break;
         }
     }
@@ -514,7 +492,7 @@ public class Angio_CLEAN implements PlugIn {
 
     static String provenance(Params p, String source) {
         StringBuilder sb = new StringBuilder();
-        sb.append("Angio-CLEAN v").append(VERSION).append('\n');
+        sb.append(NAME).append('\n');
         sb.append("date=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date())).append('\n');
         sb.append("source=").append(source).append('\n');
         sb.append("method=").append(p.method).append('\n');
@@ -551,11 +529,10 @@ public class Angio_CLEAN implements PlugIn {
                           List<String> lines, String summary) {
         try {
             FileWriter w = new FileWriter(file);
-            w.write("Angio-CLEAN v" + VERSION + " run log\n");
+            w.write(NAME + " run log\n");
             w.write(provenance(p, "(batch)") + "\n");
             w.write("input_dir=" + inDir.getAbsolutePath() + "\n");
             w.write("output_dir=" + outDir.getAbsolutePath() + "\n");
-            w.write("threads=" + p.threads + "\n");
             w.write("format=" + p.format + "  suffix=" + p.suffix + "\n");
             w.write("----------------------------------------\n");
             List<String> snapshot = new ArrayList<String>(lines);
@@ -588,7 +565,7 @@ public class Angio_CLEAN implements PlugIn {
         for (File e : entries) {
             if (e.isDirectory()) {
                 if (recursive) collectImages(e, true, out);
-            } else if (!e.isHidden() && isImage(e.getName())) {
+            } else if (!e.getName().startsWith(".") && isImage(e.getName())) {
                 out.add(e);
             }
         }
@@ -645,26 +622,29 @@ public class Angio_CLEAN implements PlugIn {
 
     /* --------------------------- preferences -------------------------- */
 
+    private static String choice(String v, String[] allowed, String def) {
+        for (String a : allowed) if (a.equals(v)) return v;
+        return def;
+    }
+
     private Params loadPrefs() {
         Params p = new Params();
         p.inputDir   = Prefs.get(PFX + "input", p.inputDir);
         p.outputDir  = Prefs.get(PFX + "output", p.outputDir);
-        p.method     = Prefs.get(PFX + "method", p.method);
+        p.method     = choice(Prefs.get(PFX + "method", p.method), METHODS, p.method);
         p.radius     = Prefs.get(PFX + "radius", p.radius);
         p.to8bit     = Prefs.get(PFX + "to8bit", p.to8bit);
         p.invert     = Prefs.get(PFX + "invert", p.invert);
-        p.resultType = Prefs.get(PFX + "result", p.resultType);
+        p.resultType = choice(Prefs.get(PFX + "result", p.resultType), RESULT_TYPES, p.resultType);
         p.saturated  = Prefs.get(PFX + "saturated", p.saturated);
-        p.format     = Prefs.get(PFX + "format", p.format);
+        p.format     = choice(Prefs.get(PFX + "format", p.format), FORMATS, p.format);
         p.suffix     = Prefs.get(PFX + "suffix", p.suffix);
-        p.stripExt   = Prefs.get(PFX + "strip", p.stripExt);
         p.recursive  = Prefs.get(PFX + "recursive", p.recursive);
         p.skipExist  = Prefs.get(PFX + "skip", p.skipExist);
-        p.doStacks   = Prefs.get(PFX + "stacks", p.doStacks);
-        p.threads    = (int) Prefs.get(PFX + "threads", p.threads);
         p.csvReport  = Prefs.get(PFX + "csv", p.csvReport);
         p.runLog     = Prefs.get(PFX + "runlog", p.runLog);
         p.embedMeta  = Prefs.get(PFX + "embed", p.embedMeta);
+        p.preview    = Prefs.get(PFX + "preview", p.preview);
         return p;
     }
 
@@ -679,13 +659,11 @@ public class Angio_CLEAN implements PlugIn {
         Prefs.set(PFX + "saturated", p.saturated);
         Prefs.set(PFX + "format", p.format);
         Prefs.set(PFX + "suffix", p.suffix);
-        Prefs.set(PFX + "strip", p.stripExt);
         Prefs.set(PFX + "recursive", p.recursive);
         Prefs.set(PFX + "skip", p.skipExist);
-        Prefs.set(PFX + "stacks", p.doStacks);
-        Prefs.set(PFX + "threads", p.threads);
         Prefs.set(PFX + "csv", p.csvReport);
         Prefs.set(PFX + "runlog", p.runLog);
         Prefs.set(PFX + "embed", p.embedMeta);
+        Prefs.set(PFX + "preview", p.preview);
     }
 }
