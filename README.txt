@@ -14,7 +14,7 @@ record of the parameters used for every image, and needs no
 programming.
 
 Two interchangeable ways to run it, both implementing the same pipeline
-and giving pixel-identical results:
+with the same options and results:
 
   macro/Angio-CLEAN.ijm     self-contained ImageJ macro (no plugins or
                             dependencies)
@@ -80,30 +80,52 @@ License : GNU General Public License v3.0 (see the LICENSE file)
 
   Both the macro and the plug-in open the same dialog:
 
+  Folders (leave Input empty to process the active image)
   Input directory      Folder of images to process. Leave empty to
                        process the image currently open instead.
   Output directory     Where processed images are written (batch).
+
+  Background estimation
   Background method    Gaussian blur (default), Rolling ball, Median.
-  Result type          RGB (default), 32-bit (raw subtract), 8-bit,
-                       Same as input.
   Radius or sigma      Sigma for Gaussian, radius for the others
                        (pixels; default 30).
-  Saturated pixels %   Optional contrast stretch (0 = off, default).
+  Convert to 8-bit     On (default) = validated pipeline. Off = keep
+  first                the native bit depth (e.g. 16-bit).
+
+  Output
+  Result type          RGB (like original macro) (default),
+                       32-bit (raw subtract), 8-bit, Same as input.
+  Invert result        Flip intensities (for dark-on-light vessels).
+  Saturated pixels (%) Optional contrast stretch (0 = off, default).
   File format          TIFF (default) / PNG / JPEG.
   Filename suffix      Appended to each output name (_processed).
-  Convert to 8-bit     On (default) = validated pipeline. Off = keep
-                       the native bit depth (e.g. 16-bit).
-  Invert result        Flip intensities (for dark-on-light vessels).
-  Recursive            Process sub-folders, mirroring the structure.
+  Strip original       On (default): img.tif -> img_processed.tif.
+  extension            Off: img.tif_processed.tif.
+
+  Batch options
+  Recursive subfolders Process sub-folders, mirroring the structure.
   Skip existing        Do not reprocess files already produced.
+  Process stacks       On (default): every slice of a multi-page image
+  slice-by-slice       is processed. Off: only the current slice.
+  Threads              Images processed in parallel by the plug-in
+                       (default: all CPU cores). Results do not depend
+                       on it; the macro works one image at a time.
+
+  Reproducibility
   CSV report / log     Reproducibility outputs (see below).
   Embed parameters     Store the exact settings in each output image.
   Preview first        Show the first result and confirm before the
                        whole batch.
 
   Supported inputs:  .tif .tiff .jpg .jpeg .png .bmp .gif
-  Stacks are processed slice by slice. Settings are remembered between
-  sessions and shared by the macro and the plug-in.
+  Settings are remembered between sessions and shared by the macro and
+  the plug-in.
+
+  Note: with "Convert to 8-bit first" off, 16-bit or 32-bit images
+  processed with the Gaussian blur can differ by a few grey levels
+  between macro and plug-in (ImageJ's Gaussian Blur command uses a finer
+  kernel for those bit depths). With the defaults, and for 8-bit and RGB
+  images, the results are identical.
 
   Algorithm (for each image or slice):
     1. (optional) convert to 8-bit;

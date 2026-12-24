@@ -11,7 +11,7 @@ It runs in batch on whole folders, keeps a record of the parameters used for
 every image, and needs no programming.
 
 Angio-CLEAN ships **two interchangeable ways to run it**, both implementing the
-same pipeline and producing pixel-identical results - use whichever you prefer:
+same pipeline with the same options and results - use whichever you prefer:
 
 - **`macro/Angio-CLEAN.ijm`** - a self-contained **ImageJ macro** (no plugins or
   dependencies; runs on any standard ImageJ/Fiji).
@@ -61,10 +61,11 @@ No compilation or dependencies required.
 > the plug-in invisible (it will not appear in the menu). The underscore shows
 > only in the file name - the menu command is still **Angio-CLEAN...**.
 
-> **Which should I use?** Either - they implement the same algorithm and give
-> pixel-identical results. The macro is the simplest (nothing to compile,
-> nothing to install); the plug-in adds a menu entry under Plugins, processes
-> large batches in parallel and offers a scriptable API.
+> **Which should I use?** Either - they open the same dialog, implement the
+> same algorithm and give the same results. The macro is the simplest (nothing
+> to compile, nothing to install); the plug-in adds a menu entry under Plugins,
+> processes large batches in parallel (the macro processes images one after
+> another) and offers a scriptable API.
 
 > **Compatibility:** the plug-in is built for **Java 8** (class file version 52),
 > so it runs on ImageJ/Fiji installations bundling Java 8 or any newer Java.
@@ -76,27 +77,51 @@ No compilation or dependencies required.
 Run it (**Plugins > Angio-CLEAN...** for the plug-in, or **Plugins > Macros >
 Run...** for the macro). Both open the **same dialog**:
 
+**Folders** (leave *Input* empty to process the active image)
+
 | Field | Meaning |
 |---|---|
 | **Input directory** | Folder of images to process. *Leave empty to process the currently open image instead.* |
 | **Output directory** | Where processed images are written (batch mode). |
+
+**Background estimation**
+
+| Field | Meaning |
+|---|---|
 | **Background method** | `Gaussian blur` (default), `Rolling ball` or `Median`. |
-| **Result type** | `RGB` (default), `32-bit (raw subtract)`, `8-bit` or `Same as input`. |
-| **Radius or sigma (pixels)** | Sigma for the Gaussian blur, radius for the other methods (default **30**). |
-| **Saturated pixels %** | Optional contrast stretch (`0` = off, default). |
+| **Radius or sigma** | Sigma for the Gaussian blur, radius for the other methods, in pixels (default **30**). |
+| **Convert to 8-bit first (macro default)** | On (default) = validated pipeline. Off = keep the native bit depth (e.g. 16-bit). |
+
+**Output**
+
+| Field | Meaning |
+|---|---|
+| **Result type** | `RGB (like original macro)` (default), `32-bit (raw subtract)`, `8-bit` or `Same as input`. |
+| **Invert result** | Flip intensities (for dark-on-light vessels). |
+| **Saturated pixels (%) for contrast (0 = off)** | Optional contrast stretch (`0` = off, default). |
 | **File format** | TIFF (default) / PNG / JPEG. |
 | **Filename suffix** | Appended to each output name (default `_processed`). |
-| **Convert to 8-bit first** | On (default) = validated pipeline. Off = keep the native bit depth (e.g. 16-bit). |
-| **Invert result** | Flip intensities (for dark-on-light vessels). |
+| **Strip original extension** | On (default): `img.tif` -> `img_processed.tif`. Off: `img.tif_processed.tif`. |
+
+**Batch options**
+
+| Field | Meaning |
+|---|---|
 | **Recursive subfolders** | Process sub-folders, mirroring the structure in the output. |
 | **Skip existing outputs** | Do not reprocess files already produced. |
+| **Process stacks slice-by-slice** | On (default): every slice of a multi-page image is processed. Off: only the current (first) slice. |
+| **Threads** | Number of images processed in parallel by the plug-in (default: all CPU cores). Results do not depend on it; the macro always works one image at a time. |
+
+**Reproducibility**
+
+| Field | Meaning |
+|---|---|
 | **Write CSV report / Write run log** | Reproducibility outputs (see below). |
 | **Embed parameters in image metadata** | Store the exact settings in each output image. |
 | **Preview first image before batch** | Show the first result and confirm before the whole batch. |
 
-Supported inputs: `.tif .tiff .jpg .jpeg .png .bmp .gif`. Multi-page images
-(stacks) are processed slice by slice. All settings are remembered between
-sessions, and the macro and the plug-in share them.
+Supported inputs: `.tif .tiff .jpg .jpeg .png .bmp .gif`. All settings are
+remembered between sessions, and the macro and the plug-in share them.
 
 ### Algorithm
 
@@ -164,7 +189,14 @@ reproducibility outputs, stack and 16-bit handling, and that multi-threaded
 results match single-threaded. `TestMacroEquivalence` checks that the macro and
 the plug-in give **pixel-identical** results on 8-bit, 16-bit, RGB and stack
 inputs across background methods, result types, inversion, contrast stretch,
-file formats and recursive folders.
+file formats, recursive folders, extension stripping and stack handling.
+
+One documented exception: when *Convert to 8-bit first* is switched off and a
+16-bit or 32-bit image is processed with the Gaussian blur, the plug-in uses a
+Gaussian kernel accuracy of 0.002 while ImageJ's *Gaussian Blur...* command
+(used by the macro) uses 0.0002 for those bit depths, so values can differ by a
+few grey levels. With the default settings, and for 8-bit and RGB images, the
+results are identical.
 
 ---
 
