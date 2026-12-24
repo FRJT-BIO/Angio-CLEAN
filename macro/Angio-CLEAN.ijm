@@ -88,8 +88,8 @@ if (arg != "") {
     // same dialog, defaults and remembered settings as the plug-in
     Dialog.create(NAME);
     Dialog.addMessage("Folders  (leave 'Input' empty to process the active image)");
-    Dialog.addDirectory("Input directory", prefStr("input", ""), 38);
-    Dialog.addDirectory("Output directory", prefStr("output", ""), 38);
+    Dialog.addDirectory("Input directory", prefStr("input", ""));
+    Dialog.addDirectory("Output directory", prefStr("output", ""));
 
     Dialog.addMessage("Background estimation");
     Dialog.addChoice("Background method", METHODS, prefChoice("method", METHODS, "Gaussian blur"));
