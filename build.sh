@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# build.sh — Build Angio-CLEAN_.jar with nothing but a JDK.
+# build.sh - Build Angio-CLEAN_.jar with nothing but a JDK.
 #
 # It fetches the ImageJ1 source from GitHub, compiles it into a local ij.jar
 # (ImageJ1 has NO external dependencies), then compiles and packages the plugin.
@@ -33,9 +33,10 @@ javac --release 8 -cp "$ROOT/ij.jar" -d "$WORK/classes" "$ROOT/src/main/java/Ang
 cp "$ROOT/src/main/resources/plugins.config" "$WORK/classes/"
 
 echo ">> [3/3] Packaging Angio-CLEAN_.jar ..."
-printf 'Manifest-Version: 1.0\nImplementation-Title: Angio-CLEAN\nImplementation-Version: 3.0\n\n' > "$WORK/MANIFEST.MF"
+printf 'Manifest-Version: 1.0\nImplementation-Title: Angio-CLEAN\nImplementation-Version: 1.0.0\n\n' > "$WORK/MANIFEST.MF"
 ( cd "$WORK/classes" && jar cfm "$ROOT/Angio-CLEAN_.jar" "$WORK/MANIFEST.MF" . )
 
 echo ""
 echo "DONE -> $ROOT/Angio-CLEAN_.jar"
-echo "Install: copy Angio-CLEAN_.jar into your ImageJ/Fiji 'plugins' folder and restart."
+echo "Install: Plugins > Install... (select Angio-CLEAN_.jar) and restart ImageJ/Fiji,"
+echo "         or copy Angio-CLEAN_.jar into the 'plugins' folder and restart."

@@ -6,7 +6,7 @@ import ij.process.*;
 import java.io.*;
 import java.util.*;
 
-public class TestAngioV3 {
+public class TestAngioCLEAN {
     static final String TMP = System.getProperty("java.io.tmpdir");
     static int pass=0, fail=0;
     static void check(String n, boolean c){ if(c){pass++;System.out.println("[PASS] "+n);} else {fail++;System.out.println("[FAIL] "+n);} }
@@ -21,7 +21,7 @@ public class TestAngioV3 {
     }
 
     public static void main(String[] a) throws Exception {
-        File in=new File(TMP+"/v3_in"), out=new File(TMP+"/v3_out");
+        File in=new File(TMP+"/ac_in"), out=new File(TMP+"/ac_out");
         deleteDir(in); deleteDir(out); in.mkdirs(); out.mkdirs();
 
         // 8-bit png + tif
@@ -66,7 +66,8 @@ public class TestAngioV3 {
 
         // ---- Test 3: embedded provenance metadata in TIFF ----
         String info = (String) rA.getProperty("Info");
-        check("metadata embedded in output", info!=null && info.contains("Angio-CLEAN v"));
+        check("metadata embedded in output", info!=null && info.startsWith("Angio-CLEAN"));
+        check("no version number in metadata header", info!=null && !info.startsWith("Angio-CLEAN v"));
         check("metadata records method", info!=null && info.contains("method=Gaussian blur"));
         check("metadata records sigma", info!=null && info.contains("radius_or_sigma=30"));
 
@@ -109,7 +110,8 @@ public class TestAngioV3 {
 
         System.out.println("\nRESULT passed="+pass+" failed="+fail);
         if(fail>0) System.exit(1);
-        System.out.println("ALL V3 TESTS PASSED");
+        System.out.println("ALL TESTS PASSED");
+        System.exit(0); // AWT threads would otherwise keep the JVM alive
     }
 
     // hand-computed reference of the original macro pipeline
@@ -137,7 +139,7 @@ public class TestAngioV3 {
         File t=File.createTempFile("ang",".tif"); FileOutputStream fo=new FileOutputStream(t); fo.write(tif); fo.close();
         return IJ.openImage(t.getAbsolutePath());
     }
-    static byte[] readBytes(File f) throws Exception { java.nio.file.Files.readAllBytes(f.toPath()); return java.nio.file.Files.readAllBytes(f.toPath()); }
+    static byte[] readBytes(File f) throws Exception { return java.nio.file.Files.readAllBytes(f.toPath()); }
     static String readAll(File f) throws Exception { return new String(java.nio.file.Files.readAllBytes(f.toPath())); }
     static void deleteDir(File d){ if(d.exists()){ File[] fs=d.listFiles(); if(fs!=null)for(File f:fs){ if(f.isDirectory())deleteDir(f); else f.delete(); } d.delete(); } }
 }

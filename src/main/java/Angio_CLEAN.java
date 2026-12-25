@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Angio-CLEAN  —  Batch background-flattening for angiography / vascular images.
+ * Angio-CLEAN - Batch background-flattening for angiography / vascular images.
  *
  * <p>Java plugin for ImageJ/Fiji. It removes uneven background illumination by
  * subtracting an estimated background from each image, enhancing thin vascular
@@ -64,11 +64,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * </ul>
  *
  * @author  Angio-CLEAN contributors
- * @version 3.0
  */
 public class Angio_CLEAN implements PlugIn {
-
-    public static final String VERSION = "3.0";
 
     /* ----------------------------- choices ---------------------------- */
     static final String M_GAUSSIAN = "Gaussian blur";
@@ -204,7 +201,7 @@ public class Angio_CLEAN implements PlugIn {
     /* =================================================================== */
 
     boolean showDialog(Params p) {
-        GenericDialog gd = new GenericDialog("Angio-CLEAN  v" + VERSION);
+        GenericDialog gd = new GenericDialog("Angio-CLEAN");
 
         gd.addMessage("Folders  (leave 'Input' empty to process the active image)");
         gd.addDirectoryField("Input directory", p.inputDir, 38);
@@ -306,7 +303,7 @@ public class Angio_CLEAN implements PlugIn {
         final boolean batchModeWas = ij.macro.Interpreter.batchMode;
         ij.macro.Interpreter.batchMode = true;
 
-        IJ.log("==== Angio-CLEAN v" + VERSION + " ====");
+        IJ.log("==== Angio-CLEAN ====");
         IJ.log(provenance(p, "(batch of " + total + " files)").replace("\n", "  |  "));
 
         Runnable[] tasks = new Runnable[total];
@@ -514,7 +511,7 @@ public class Angio_CLEAN implements PlugIn {
 
     static String provenance(Params p, String source) {
         StringBuilder sb = new StringBuilder();
-        sb.append("Angio-CLEAN v").append(VERSION).append('\n');
+        sb.append("Angio-CLEAN").append('\n');
         sb.append("date=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date())).append('\n');
         sb.append("source=").append(source).append('\n');
         sb.append("method=").append(p.method).append('\n');
@@ -551,7 +548,7 @@ public class Angio_CLEAN implements PlugIn {
                           List<String> lines, String summary) {
         try {
             FileWriter w = new FileWriter(file);
-            w.write("Angio-CLEAN v" + VERSION + " run log\n");
+            w.write("Angio-CLEAN run log\n");
             w.write(provenance(p, "(batch)") + "\n");
             w.write("input_dir=" + inDir.getAbsolutePath() + "\n");
             w.write("output_dir=" + outDir.getAbsolutePath() + "\n");
